@@ -1,0 +1,4 @@
+LIBRARY PlainEqApo
+EXPORTS
+    DllGetClassObject   PRIVATE
+    DllCanUnloadNow     PRIVATE

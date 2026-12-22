@@ -1,0 +1,10 @@
+# By oratory1990, 06.07.24. From OPRA (github.com/opra-project/OPRA), CC BY-SA 4.0
+Preamp: -5.5 dB
+Filter 1: ON PK Fc 63 Hz Gain -1.2 dB Q 1
+Filter 2: ON LSC Fc 105 Hz Gain 5.5 dB Q 0.71
+Filter 3: ON PK Fc 1300 Hz Gain -3 dB Q 1.3
+Filter 4: ON PK Fc 2050 Hz Gain 2.3 dB Q 2
+Filter 5: ON HSC Fc 3000 Hz Gain 5 dB Q 0.35
+Filter 6: ON PK Fc 4250 Hz Gain -1.2 dB Q 4
+Filter 7: ON PK Fc 6300 Hz Gain -2 dB Q 2
+Filter 8: ON HSC Fc 10000 Hz Gain -4 dB Q 0.71
