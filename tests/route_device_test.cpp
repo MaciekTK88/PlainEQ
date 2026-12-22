@@ -179,6 +179,7 @@ int wmain(int argc, wchar_t** argv) {
         std::vector<float> got, sent;
         std::mutex m;
         size_t until = 0;  // what was handed over while the program was still playing
+        std::vector<float> shown;  // what the window's spectrum would get
         route::Path path;
         path.tap = [&](const float* x, int n, int ch) {
             std::lock_guard l(m);
@@ -215,6 +216,11 @@ int wmain(int argc, wchar_t** argv) {
                 }
                 if (!started) c->Start(), started = true;
                 if (a.x.size() < 60000) a.read(), b.read();
+                w.watch();  // as an open window does
+                if (live::Mapping<live::StatusPage> status; shown.empty() && end - GetTickCount64() < 2000 && status.open(live::statusPath(to), false, false)) {
+                    const eq::SoundTap& tap = status.get()->sound;
+                    for (uint64_t to_ = tap.written, i = to_ - 2000; i < to_; ++i) shown.push_back(tap.samples[i % eq::SoundTap::kFrames * 2]);
+                }
                 if (path.waiting() != seen) printf(" %.1f", seen = path.waiting());
                 Sleep(5);
             }
@@ -238,6 +244,7 @@ int wmain(int argc, wchar_t** argv) {
         while (first < got.size() && first < 48000 * 3 && sent.size() > 0 && memcmp(&got[first], &sent[0], 64 * 4)) ++first;
         for (size_t i = 0; first + i < until && i < sent.size(); ++i, ++compared) same += !memcmp(&got[first + i], &sent[i], 4);
         printf("%d-bit: %zu of %zu samples (%.1f s) bit-identical, clocks evened out by %+.0f millionths, %u gaps\n", bits, same, compared, compared / 48000.0, correction, gaps);
+        CHECK(shown.size() == 2000 && std::search(got.begin(), got.end(), shown.begin(), shown.end()) != got.end(), "the spectrum does not get the sound that is played");
         CHECK(gaps <= 1, "interrupted %u times", gaps);
         if (oneClock) CHECK(correction == 0, "one clock, but corrected by %.1f", correction);
         if (correction == 0) CHECK(compared > 48000 * 6 && same == compared, "not identical");

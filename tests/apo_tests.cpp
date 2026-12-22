@@ -153,12 +153,20 @@ int wmain(int argc, wchar_t** argv) {
         w.watch();
         s.play(noise);
         CHECK(p->peak > 0.99f && p->bitExact == 1, "meter %f", p->peak.load());
+        auto heard = [&](const std::vector<float>& x) {  // the last samples, as the window gets them for the spectrum
+            const uint64_t end = p->sound.written, n = std::min<uint64_t>(x.size() / 2, eq::SoundTap::kFrames);
+            for (uint64_t i = 0; i < n * 2; ++i)
+                if (p->sound.samples[((end - n + i / 2) % eq::SoundTap::kFrames) * 2 + i % 2] != x[x.size() - n * 2 + i]) return false;
+            return end >= n;
+        };
+        CHECK(heard(s.play(noise)), "sound for the spectrum");
 
         eq::Settings e = flat;  // change while playing
         e.bands[0] = {1, eq::Peak, 1000, -12, 1};
         w.store(e);
         auto y = s.play(noise);
         CHECK(memcmp(y.data(), noise.data(), noise.size() * 4) != 0, "live change ignored");
+        CHECK(heard(y), "the spectrum shows the sound after the equalizer");
         CHECK(p->bitExact == 0, "status must say the signal is processed");
         e.bands[0].gain = 0;
         w.store(e);

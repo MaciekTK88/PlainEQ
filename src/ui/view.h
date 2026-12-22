@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../core/eq.h"
+#include "../core/spectrum.h"
 #include "gfx.h"
 
 struct Level {
@@ -24,6 +25,8 @@ struct ViewHost {
     virtual void editing(bool /*active*/) {}
     virtual double sampleRate() = 0;
     virtual Level level() = 0;
+    virtual const eq::SoundTap* sound() { return nullptr; }  // for the spectrum; valid until the next message
+    virtual bool keepsChoices() { return true; }             // how the window looks is remembered
     virtual std::wstring presetName() = 0;
     virtual void setPresetName(const std::wstring& name) = 0;
     virtual bool dark() { return gfx::systemUsesDark(); }
@@ -59,7 +62,7 @@ public:
 private:
     enum Kind {
         None, Power, Device, Preset, Save, More, Notice, Graph, Node, BandSwitch, CellType, CellFreq, CellGain, CellQ, CellBw,
-        BandRemove, AddBand, Preamp, AutoGain, WorstCase, VolumeLimit, PresetNameField, ClipLamp
+        BandRemove, AddBand, Preamp, AutoGain, WorstCase, VolumeLimit, PresetNameField, ClipLamp, SpectrumSwitch
     };
     struct Spot {
         Kind kind = None;
@@ -160,4 +163,7 @@ private:
     bool playing_ = false, clipped_ = false;
     int notPlaying_ = 0;
     uint64_t lastWheel_ = 0;
+    eq::Spectrum spectrum_;
+    bool showSpectrum_ = true;
+    uint64_t lastTick_ = 0;
 };

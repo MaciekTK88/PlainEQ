@@ -449,6 +449,7 @@ public:
         watched_ = GetTickCount64();
         return {watched_ - processed_.load() < 400, peak_.exchange(0.0f)};
     }
+    const eq::SoundTap* sound() override { return &sound_; }
     std::wstring presetName() override {
         std::lock_guard lock(mutex_);
         return preset_;
@@ -506,6 +507,7 @@ private:
             float seen = peak_.load(std::memory_order_relaxed);
             while (top > seen && !peak_.compare_exchange_weak(seen, top, std::memory_order_relaxed)) {
             }
+            if (use > 0) sound_.write(n, use, [&](int c, int f) { return out[c][f]; });
             processed_.store(now, std::memory_order_relaxed);
         }
     }
@@ -529,6 +531,7 @@ private:
     bool pending_ = false;
     std::atomic<float> peak_{0};
     std::atomic<uint64_t> processed_{0}, watched_{0};
+    eq::SoundTap sound_{};
 };
 
 View::View(Plugin& p) : plugin_(p) {

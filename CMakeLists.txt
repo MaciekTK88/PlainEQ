@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PlainEQ VERSION 1.1.0 LANGUAGES CXX RC)
+project(PlainEQ VERSION 1.2.0 LANGUAGES CXX RC)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "PlainEQ is built with MSVC for 64-bit Windows.")
@@ -13,13 +13,13 @@ add_compile_options(/W4 /permissive- /utf-8 /GS /guard:cf "$<$<CONFIG:Release>:/
 add_link_options(/guard:cf /DYNAMICBASE /NXCOMPAT "$<$<CONFIG:Release>:/OPT:REF;/OPT:ICF>")
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00 PLAINEQ_VERSION="${PROJECT_VERSION}")
 
-add_library(core STATIC src/core/preset.cpp src/core/preset.h src/core/eq.h src/core/live.h)
+add_library(core STATIC src/core/preset.cpp src/core/preset.h src/core/eq.h src/core/live.h src/core/spectrum.h)
 target_link_libraries(core PUBLIC shell32 ole32)
 
 enable_testing()
 add_executable(dsp_tests tests/dsp_tests.cpp tests/check.h)
 target_link_libraries(dsp_tests core)
-foreach(group flat design curve gain smooth channels presets speed)
+foreach(group flat design curve gain smooth channels presets spectrum speed)
   add_test(NAME dsp_${group} COMMAND dsp_tests ${group})
 endforeach()
 

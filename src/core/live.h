@@ -11,9 +11,11 @@
 #include <windows.h>
 
 #include <atomic>
+#include <cstddef>
 #include <string>
 
 #include "eq.h"
+#include "spectrum.h"
 
 namespace live {
 
@@ -29,6 +31,7 @@ struct SettingsPage {
     eq::Settings settings;
     wchar_t preset[64];              // name shown in the window, not used by the effect
     std::atomic<uint64_t> watchTick; // refreshed while a window is showing the level meter
+    static constexpr DWORD kKind = FILE_ATTRIBUTE_NORMAL;
 };
 
 struct StatusPage {
@@ -41,9 +44,11 @@ struct StatusPage {
     std::atomic<uint64_t> processTick; // last processed block, only updated while watched
     std::atomic<float> peak;           // highest output sample since the window last asked
     std::atomic<uint32_t> bitExact;    // the last block was an untouched copy
+    eq::SoundTap sound;                // the output itself, for the spectrum, only updated while watched
+    static constexpr DWORD kKind = FILE_ATTRIBUTE_TEMPORARY;  // worth nothing later, so Windows need not write it to disk
 };
 
-static_assert(sizeof(SettingsPage) <= 4096 && sizeof(StatusPage) <= 4096);
+static_assert(sizeof(SettingsPage) <= 4096 && offsetof(StatusPage, sound) < 1024);
 static_assert(std::atomic<uint32_t>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
 
 inline std::wstring sharedFolder() {
@@ -66,10 +71,11 @@ inline std::wstring dataFolder() {
 inline std::wstring settingsPath(const std::wstring& deviceGuid) { return dataFolder() + L"\\" + deviceGuid + L".eq"; }
 inline std::wstring statusPath(const std::wstring& deviceGuid) { return dataFolder() + L"\\" + deviceGuid + L".status"; }
 
-// One mapped 4 KB file.
+// One small mapped file.
 template <class Page>
 class Mapping {
 public:
+    static constexpr DWORD kBytes = (sizeof(Page) + 4095) / 4096 * 4096;
     Mapping() = default;
     Mapping(const Mapping&) = delete;
     Mapping& operator=(const Mapping&) = delete;
@@ -78,15 +84,16 @@ public:
     bool open(const std::wstring& path, bool writable, bool create) {
         close();
         const DWORD access = GENERIC_READ | (writable ? GENERIC_WRITE : 0);
+        if (writable && Page::kKind != FILE_ATTRIBUTE_NORMAL) SetFileAttributesW(path.c_str(), Page::kKind);
         HANDLE file = CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                                  create ? OPEN_ALWAYS : OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                                  create ? OPEN_ALWAYS : OPEN_EXISTING, Page::kKind, nullptr);
         if (file == INVALID_HANDLE_VALUE) return false;
         LARGE_INTEGER size{};
         GetFileSizeEx(file, &size);
-        if (size.QuadPart >= 4096 || writable) {
-            HANDLE map = CreateFileMappingW(file, nullptr, writable ? PAGE_READWRITE : PAGE_READONLY, 0, 4096, nullptr);
+        if (size.QuadPart >= kBytes || writable) {
+            HANDLE map = CreateFileMappingW(file, nullptr, writable ? PAGE_READWRITE : PAGE_READONLY, 0, kBytes, nullptr);
             if (map) {
-                page_ = static_cast<Page*>(MapViewOfFile(map, writable ? FILE_MAP_READ | FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, 4096));
+                page_ = static_cast<Page*>(MapViewOfFile(map, writable ? FILE_MAP_READ | FILE_MAP_WRITE : FILE_MAP_READ, 0, 0, kBytes));
                 CloseHandle(map);
             }
         }
@@ -98,7 +105,9 @@ public:
         page_ = nullptr;
     }
     void keepInMemory() {
-        if (page_) VirtualLock(page_, 4096);
+        if (!page_) return;
+        VirtualLock(page_, 4096);
+        if constexpr (kBytes > 4096) VirtualLock(page_, kBytes);  // may be more than the process is allowed; then only the first page stays
     }
     Page* get() const { return page_; }
     explicit operator bool() const { return page_ != nullptr; }

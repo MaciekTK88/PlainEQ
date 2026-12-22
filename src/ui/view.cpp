@@ -17,6 +17,8 @@ namespace {
 constexpr wchar_t kClass[] = L"PlainEQ.View";
 constexpr double kAxisLow = 10.0, kAxisHigh = 22000.0;
 constexpr float kRow = 28.0f;
+constexpr float kSpectrumRange = 72.0f;  // dB over the height of the graph, down from full scale
+constexpr wchar_t kUserKey[] = L"Software\\PlainEQ";
 
 HINSTANCE module() { return reinterpret_cast<HINSTANCE>(&__ImageBase); }
 
@@ -60,6 +62,8 @@ bool EqView::create(HWND parent, RECT r, float scale) {
     scale_ = scale;
     hwnd_ = CreateWindowExW(0, kClass, L"PlainEQ", WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_TABSTOP, r.left, r.top, r.right - r.left, r.bottom - r.top, parent, nullptr, module(), this);
     if (!hwnd_) return false;
+    DWORD on = 1, size = sizeof on;
+    if (host_.keepsChoices() && RegGetValueW(HKEY_CURRENT_USER, kUserKey, L"Spectrum", RRF_RT_REG_DWORD, nullptr, &on, &size) == ERROR_SUCCESS) showSpectrum_ = on != 0;
     reload();
     SetTimer(hwnd_, 1, 33, nullptr);
     return true;
@@ -320,7 +324,7 @@ void EqView::savePreset(const std::wstring& name) {
 }
 
 void EqView::tick() {
-    if (!IsWindowVisible(hwnd_)) return;
+    if (!IsWindowVisible(hwnd_) || IsIconic(GetAncestor(hwnd_, GA_ROOT))) return;
     if (host_.revision() != revision_ || host_.sampleRate() != rate_) {
         if (!dragging_ && !edit_) reload();
     }
@@ -338,6 +342,10 @@ void EqView::tick() {
         playing_ = false;
         meter_ = meterHold_ = -100;
     }
+    const uint64_t tickNow = GetTickCount64();
+    const double seconds = std::min<uint64_t>(tickNow - lastTick_, 1000) / 1000.0;
+    lastTick_ = tickNow;
+    if (showSpectrum_ && spectrum_.update(host_.sound(), rate_, seconds)) repaint();
     auto step = [](float db) { return static_cast<int>(std::max(db, -61.0f) * 4); };
     if (step(before) != step(meter_) || step(holdBefore) != step(meterHold_) || playingBefore != playing_) repaint();
 }
@@ -483,6 +491,18 @@ void EqView::paintGraph(gfx::Rect r) {
         c_.text(signedDb(db), gfx::box(r.left - 8, std::clamp(y - 8, plot_.top - 6, plot_.bottom - 10), 38, 16), pal_->text2, 11, gfx::Right);
     }
     c_.clip(plot_);
+    if (showSpectrum_)
+        for (const eq::Spectrum::Bar& b : spectrum_.bars())
+            if (b.db > -kSpectrumRange) c_.fill({xOf(b.low) + 1, plot_.top - (plot_.bottom - plot_.top) * b.db / kSpectrumRange, xOf(b.high) - 1, plot_.bottom}, gfx::fade(pal_->text3, 0.34f));
+    {
+        const gfx::Rect chip = mark({SpectrumSwitch}, gfx::box(plot_.left + 8, plot_.top + 8, 88, 22));
+        const gfx::Color ink = showSpectrum_ ? pal_->accent : pal_->text3;
+        c_.fill(chip, hover_.kind == SpectrumSwitch ? pal_->hover : pal_->control, 5);
+        const float tall[] = {5, 10, 7, 3};
+        for (int i = 0; i < 4; ++i) c_.fill(gfx::box(chip.left + 8 + i * 4.0f, chip.bottom - 6 - tall[i], 3, tall[i]), ink);
+        c_.text(L"Spectrum", {chip.left + 29, chip.top, chip.right, chip.bottom}, showSpectrum_ ? pal_->text : pal_->text2, 11);
+        focusRing({SpectrumSwitch}, chip, 5);
+    }
 
     const int points = std::max(2, static_cast<int>(plot_.right - plot_.left) + 1);
     auto trace = [&](auto&& db, bool closed) {
@@ -734,6 +754,13 @@ void EqView::press(Spot s, gfx::Point p, bool fromKeyboard) {
         break;
     case More: host_.moreMenu(screenPoint(r.right, r.bottom + 4)); break;
     case Notice: host_.noticeClicked(); break;
+    case SpectrumSwitch: {
+        showSpectrum_ = !showSpectrum_;
+        const DWORD on = showSpectrum_;
+        if (host_.keepsChoices()) RegSetKeyValueW(HKEY_CURRENT_USER, kUserKey, L"Spectrum", REG_DWORD, &on, sizeof on);
+        repaint();
+        break;
+    }
     case Graph:
         selected_ = -1;
         repaint();
@@ -846,6 +873,7 @@ std::vector<EqView::Spot> EqView::focusOrder() const {
     v.push_back({Preset});
     if (presetEdited()) v.push_back({Save});
     if (host_.hasDevices()) v.push_back({More});
+    v.push_back({SpectrumSwitch});
     for (int i = 0; i < static_cast<int>(s_.bandCount); ++i) {
         v.push_back({CellType, i});
         v.push_back({CellFreq, i});

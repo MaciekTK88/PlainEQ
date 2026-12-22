@@ -179,6 +179,7 @@ private:
         float seen = p->peak.load(std::memory_order_relaxed);
         while (peak > seen && !p->peak.compare_exchange_weak(seen, peak, std::memory_order_relaxed)) {
         }
+        p->sound.write(static_cast<int>(count / channels_), static_cast<int>(channels_), [=, ch = channels_](int c, int f) { return samples ? samples[f * ch + c] : 0.0f; });
         p->bitExact.store(exact, std::memory_order_relaxed);
         p->processTick.store(now, std::memory_order_relaxed);
     }

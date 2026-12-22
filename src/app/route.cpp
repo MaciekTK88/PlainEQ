@@ -337,6 +337,9 @@ bool Path::session() {
         if (engine.bitExact()) engine.copied();
         else engine.process(frames, [&](int c, int f) { return static_cast<double>(x[f * channels + c]); }, [&](int c, int f, double v) { x[f * channels + c] = static_cast<float>(v); });
         if (tap) tap(x, frames, channels);
+        const uint64_t tick = GetTickCount64();
+        const bool watched = status && reader.watched(tick);
+        if (watched) status.get()->sound.write(frames, channels, [&](int c, int f) { return x[f * channels + c]; });
         const float goal = gain_;
         if (gain != 1.0f || goal != 1.0f) {
             const float step = 1.0f / static_cast<float>(rate * 0.01);
@@ -345,8 +348,8 @@ bool Path::session() {
                 for (int c = 0; c < channels; ++c) x[f * channels + c] *= gain;
             }
         }
-        const uint64_t tick = GetTickCount64();
-        if (live::StatusPage* p = status.get(); p && reader.watched(tick)) {
+        if (watched) {
+            live::StatusPage* p = status.get();
             float top = 0;
             for (int i = 0; i < frames * channels; ++i) top = std::max(top, std::fabs(x[i]));
             float seen = p->peak.load();

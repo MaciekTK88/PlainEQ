@@ -1,11 +1,14 @@
 #include <chrono>
 #include <complex>
+#include <functional>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "../src/core/eq.h"
 #include "../src/core/preset.h"
+#include "../src/core/spectrum.h"
 #include "check.h"
 
 using namespace eq;
@@ -324,6 +327,131 @@ static void speed() {
     printf("  typical settings change: %.3f ms\n", 10 * std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
 }
 
+static void spectrum() {
+    printf("spectrum\n");
+    struct Rig {
+        std::unique_ptr<SoundTap> tap = std::make_unique<SoundTap>();
+        Spectrum s;
+        double rate;
+        int64_t t = 0;
+        int channels = 2;
+        bool changed = false;
+        explicit Rig(double r) : rate(r) { s.update(tap.get(), r, 0); }
+        void play(double seconds, const std::function<double(int, int64_t)>& x, double every = 0.033) {
+            const int n = static_cast<int>(rate * every);
+            for (double at = 0; at < seconds; at += every, t += n) {
+                tap->write(n, channels, [&](int c, int f) { return x(c, t + f); });
+                changed = s.update(tap.get(), rate, every);
+            }
+        }
+        int loudest() const { return static_cast<int>(std::max_element(s.bars().begin(), s.bars().end(), [](auto& a, auto& b) { return a.db < b.db; }) - s.bars().begin()); }
+        double total() const {
+            double p = 0;
+            for (auto& b : s.bars()) p += b.db > Spectrum::kFloor ? std::pow(10, b.db / 10) : 0;
+            return 10 * std::log10(std::max(p, 1e-12));
+        }
+    };
+    auto sine = [](double hz, double rate, double level) {
+        const double a = std::pow(10, level / 20);
+        return [=](int, int64_t t) { return a * std::sin(2 * kPi * std::fmod(hz * static_cast<double>(t) / rate, 1.0)); };
+    };
+
+    double worstBar = 0, worstSum = 0;
+    for (double rate : {44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0}) {
+        const Rig any(rate);
+        CHECK(any.s.bars().size() == 61 && any.s.bars().back().high < 22050, "bars at %g Hz", rate);
+        for (size_t i = 0; i < any.s.bars().size(); i += 3) {
+            const auto& b = any.s.bars()[i];
+            const double hz = std::sqrt(b.low * b.high);
+            Rig r(rate);
+            r.play(0.8, sine(hz, rate, -20));
+            const double bar = r.s.bars()[i].db + 20.0, sum = r.total() + 20.0;
+            CHECK(r.loudest() == static_cast<int>(i), "%g Hz at %g lights bar %d, not %zu", hz, rate, r.loudest(), i);
+            if (hz >= 110 && (hz < 350 || hz >= 700)) worstBar = std::max(worstBar, std::fabs(bar));
+            if (i) worstSum = std::max(worstSum, std::fabs(sum));
+            CHECK(std::fabs(sum) < (i ? 0.35 : 2.0),  // a part of the lowest tone falls below the first bar
+                  "%g Hz at %g Hz: all bars together %+.2f dB off", hz, rate, sum);
+        }
+    }
+    printf("  tones at 6 sample rates: right bar every time, level within %.2f dB where bars are wide enough, all bars together within %.2f dB\n", worstBar, worstSum);
+    CHECK(worstBar < 0.6, "level of a tone");
+
+    // Equal power in every octave must look level.
+    for (double rate : {48000.0, 192000.0}) {
+        Rig r(rate);
+        std::mt19937_64 rng(5);
+        std::normal_distribution<double> normal(0, 0.1);
+        std::vector<double> sum(r.s.bars().size());
+        // White noise has equal power per hertz, so its bars must rise by exactly 3.01 dB per octave.
+        int n = 0;
+        for (int i = 0; i < 400; ++i) {
+            Rig one(rate);
+            if (i % 40 == 0) r.play(0.5, [&](int, int64_t) { return normal(rng); });
+            r.play(0.099, [&](int, int64_t) { return normal(rng); });
+            for (int k = 0; k < 40; ++k) r.s.update(r.tap.get(), rate, 1.0);  // let the bars fall, to see the next value as it is
+            r.play(0.033, [&](int, int64_t) { return normal(rng); });
+            for (size_t b = 0; b < sum.size(); ++b) sum[b] += std::pow(10, r.s.bars()[b].db / 10);
+            ++n;
+        }
+        double worst = 0;
+        for (size_t b = 0; b < sum.size(); ++b) {
+            const auto& bar = r.s.bars()[b];
+            const double expected = 10 * std::log10(2 * 0.01 * (bar.high - bar.low) / (rate / 2)), is = 10 * std::log10(sum[b] / n);
+            if (bar.low > 90) worst = std::max(worst, std::fabs(is - expected));
+        }
+        printf("  noise at %g Hz: every bar above 90 Hz within %.2f dB of the exact value\n", rate, worst);
+        CHECK(worst < 1.0, "noise");
+    }
+
+    {   // The channels are measured apart, so sound that is opposite left and right does not vanish.
+        Rig r(48000), left(48000), many(48000);
+        auto x = sine(1000, 48000, -20);
+        r.play(0.5, [&](int c, int64_t t) { return c ? -x(0, t) : x(0, t); });
+        CHECK(std::fabs(r.total() + 20) < 0.3, "opposite channels: %.2f", r.total());
+        left.play(0.5, [&](int c, int64_t t) { return c ? 0 : x(0, t); });
+        CHECK(std::fabs(left.total() + 23.01) < 0.3, "one channel: %.2f", left.total());
+        many.channels = 6;
+        many.play(0.5, [&](int c, int64_t t) { return c == 4 ? x(0, t) : 0; });
+        CHECK(std::fabs(many.total() + 23.01) < 0.3, "a rear channel: %.2f", many.total());
+        many.channels = 1;
+        many.play(0.5, x);
+        CHECK(std::fabs(many.total() + 20) < 0.3, "mono: %.2f", many.total());
+    }
+    {   // Silence, stopping, a window that did not look for a while, another rate, nonsense.
+        Rig r(48000);
+        r.play(1, [](int, int64_t) { return 0.0; });
+        CHECK(r.total() < -100 && !r.changed, "silence draws nothing");
+        r.play(0.5, sine(1000, 48000, -20));
+        float before = r.s.bars()[34].db;
+        CHECK(r.s.update(r.tap.get(), 48000, 0.1) && std::fabs(before - r.s.bars()[34].db - 4) < 0.01, "falls when the sound stops");
+        r.play(2, sine(1000, 48000, -20), 1.0);
+        CHECK(r.loudest() == 34 && std::fabs(r.total() + 20) < 0.3, "after a pause of the window: %.2f", r.total());
+        r.play(0.2, [](int, int64_t t) { return t % 7 ? 1e30 : std::nan(""); });
+        r.play(5, sine(1000, 48000, -20));
+        CHECK(r.loudest() == 34 && std::fabs(r.total() + 20) < 0.3, "recovers from invalid samples: %.2f", r.total());
+        CHECK(r.s.update(r.tap.get(), 22050, 0.03) && r.s.bars().back().high < 11025, "no bars above half the sample rate");
+        r.s.update(nullptr, 22050, 0.03);
+        CHECK(r.total() < -100 && !r.s.update(nullptr, 22050, 0.03), "no sound source");
+    }
+    for (double rate : {48000.0, 192000.0}) {
+        Rig r(rate);
+        std::mt19937 rng(1);
+        std::vector<float> x(static_cast<size_t>(rate) * 2);
+        for (auto& v : x) v = static_cast<float>(rng() / 4294967296.0 - 0.5);
+        const int block = static_cast<int>(rate / 100);
+        double audio = 0, window = 0;
+        for (int i = 0; i < 300; ++i) {
+            auto t0 = std::chrono::steady_clock::now();
+            for (int k = 0; k < 3; ++k) r.tap->write(block, 2, [&](int c, int f) { return x[static_cast<size_t>(f) * 2 + c]; });
+            auto t1 = std::chrono::steady_clock::now();
+            r.s.update(r.tap.get(), rate, 0.03);
+            audio += std::chrono::duration<double>(t1 - t0).count(), window += std::chrono::duration<double>(std::chrono::steady_clock::now() - t1).count();
+        }
+        printf("  at %g Hz: %.1f us per 10 ms block on the audio side, %.2f ms per picture in the window (%.2f%% of one core)\n", rate, audio / 900 * 1e6, window / 300 * 1000, 100 * window / 9);
+        CHECK(audio / 900 < 0.0005, "copying must not take long");
+    }
+}
+
 int main(int argc, char** argv) {
     const std::string only = argc > 1 ? argv[1] : "";
     auto group = [&](const char* name, void (*f)()) { if (only.empty() || only == name) f(); };
@@ -334,6 +462,7 @@ int main(int argc, char** argv) {
     group("smooth", changesAreSmooth);
     group("channels", channelsAreIndependent);
     group("presets", presets);
+    group("spectrum", spectrum);
     group("speed", speed);
     return report(only.empty() ? "dsp_tests" : only.c_str());
 }

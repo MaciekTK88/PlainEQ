@@ -407,8 +407,25 @@ static void editor(const std::wstring& folder) {
     GetClientRect(child, &now);
     CHECK(now.right == 1300 && now.bottom == 900, "the window did not follow the resize");
     CHECK(picture(parent, folder.empty() ? L"" : folder + L"\\plugin-large.bmp", colors) && colors > 50, "nothing drawn after resize");
+    // The spectrum switch is remembered by the next window.
+    auto stored = [] {
+        DWORD on = 2, bytes = sizeof on;
+        RegGetValueW(HKEY_CURRENT_USER, L"Software\\PlainEQ", L"Spectrum", RRF_RT_REG_DWORD, nullptr, &on, &bytes);
+        return on;
+    };
+    auto flip = [&] {
+        SendMessageW(GetWindow(parent, GW_CHILD), WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(100, 85));
+        SendMessageW(GetWindow(parent, GW_CHILD), WM_LBUTTONUP, 0, MAKELPARAM(100, 85));
+    };
+    const DWORD before = stored();
+    flip();
+    CHECK(stored() == (before ? 0u : 1u), "the spectrum switch was not stored");
     CHECK(v->removed() == kResultOk && !GetWindow(parent, GW_CHILD), "removed");
     CHECK(v->attached(parent, "HWND") == kResultOk && GetWindow(parent, GW_CHILD), "a second attach");
+    pump(150);
+    flip();
+    CHECK(stored() == (before ? 1u : 0u), "the next window did not remember the spectrum switch");
+    if (before == 2) RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\PlainEQ", L"Spectrum");
     v->removed();
     CHECK(v->release() == 0, "the editor was not freed");
     DestroyWindow(parent);

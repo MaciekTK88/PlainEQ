@@ -13,6 +13,7 @@ A free parametric equalizer for everything you hear on Windows 10 and 11, and a 
 - **Automatic gain without compression.** An optional fixed level cut keeps boosts from clipping.
 - **Works without administrator rights** and without changing how Windows protects audio. A way with no added delay is there too, if you accept an installation.
 - **Headphone presets.** Reads the text format of Equalizer APO and AutoEq. Values from an oratory1990 PDF can be typed in as they are printed.
+- **Live spectrum** behind the curve shows what you hear, and can be switched off.
 - **Light.** Native C++, no runtime to install, no account, no internet connection.
 
 ## Start
@@ -32,7 +33,7 @@ Then choose how it should work. You can change this later under **... > Setup**;
 
 ### What has been tested
 
-This is a first release, so here is what is known to work and what is not:
+PlainEQ is new, so here is what is known to work and what is not:
 
 | | Tested |
 | --- | --- |
@@ -100,6 +101,7 @@ It goes to `C:\Program Files\Common Files\VST3`, where every DAW looks. **Plugin
 - **Add a band**: double-click the curve, or **Add band** in the table. Drag a point for frequency and gain, use the wheel on it for Q, hold Shift for fine steps.
 - **Exact values**: click any number and type. `1300`, `1.3k`, `-1,2` and `-1.2 dB` all work. Resolution is 0.001 Hz, 0.001 dB and 0.0001 Q. Bandwidth can be typed instead of Q.
 - **Types**: peak, low shelf, high shelf, low pass, high pass, band pass, notch, all pass. Up to 32 bands.
+- **Spectrum**: the bars show the sound after the equalizer, one per sixth of an octave. The top of the graph is full scale (0 dBFS), the bottom is -72 dB. The dB numbers on the left belong to the curve, not to the bars. **Spectrum** in the corner of the graph switches it off and on. The window calculates it from a copy of the sound, so it cannot change what you hear.
 - **Presets** are text files in `%APPDATA%\PlainEQ\Presets`, in the Equalizer APO syntax. To use a `ParametricEQ.txt` from [AutoEq](https://github.com/jaakkopasanen/AutoEq), put it in that folder.
 - Ctrl+Z / Ctrl+Y undo and redo, Ctrl+S saves the preset, Tab moves through the values.
 
@@ -107,7 +109,9 @@ It goes to `C:\Program Files\Common Files\VST3`, where every DAW looks. **Plugin
 
 Turns the level down by exactly the height of the curve's highest point, so a boost cannot push a full-scale tone past 0 dBFS. It is one fixed gain that depends only on the curve, never on the music, so it does not compress. Off, you set the preamp yourself.
 
-Music with many simultaneous peaks can, rarely, overshoot the height of the curve a little. **Worst-case headroom** covers that too, at the price of a lower level.
+Very loud music with many simultaneous peaks can, rarely, overshoot the height of the curve a little. **Worst-case headroom** covers that too, at the price of a lower level: 2.35 dB with the included HD490 preset, typically 4 dB with 41 headphone curves by oratory1990. It is off by default, because in a test with those 41 curves, noise as loud as a loud master (-14 dBFS RMS) never went over.
+
+PlainEQ itself never clips or limits: what goes over 0 dBFS is passed on as it is, and is most likely cut off in the sound device. The window shows **clipped** when that can happen. A Windows volume below 100 % can still prevent it, because on some outputs Windows turns the sound down before that point.
 
 ### Headphone settings from an oratory1990 PDF
 

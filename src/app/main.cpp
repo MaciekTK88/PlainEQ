@@ -131,6 +131,8 @@ public:
         l.peak = p->peak.exchange(0.0f);
         return l;
     }
+    const eq::SoundTap* sound() override { return status_ ? &status_.get()->sound : nullptr; }
+    bool keepsChoices() override { return !sandbox_; }
     std::wstring presetName() override { return writer_ ? writer_.preset() : preset::kFlat; }
     void setPresetName(const std::wstring& n) override {
         if (writer_) writer_.setPreset(n);
