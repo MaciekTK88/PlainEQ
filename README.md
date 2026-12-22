@@ -39,7 +39,7 @@ This is a first release, so here is what is known to work and what is not:
 | Without installing anything | On one Windows 11 computer with two real outputs: exact sound, volume, mute, switching outputs, and putting everything back after a crash |
 | Through VB-CABLE | On the same computer with the real driver. Exact sound with its loopback option off (step 2 below) has not been measured yet |
 | Inside Windows' audio engine | Only by automated tests. **It has not been installed on a real computer yet** |
-| VST3 plugin | In its own test host, not yet in FL Studio, Ableton Live or another DAW |
+| VST3 plugin | In Ableton Live on one computer, and in its own test host. Not yet in FL Studio or another DAW |
 
 If you are unsure, start with **Without installing anything**. Reports about the other ways are welcome under [Issues](https://github.com/MaciekTK88/PlainEQ/issues).
 
@@ -88,7 +88,12 @@ To remove it, use Windows Settings > Apps, or **... > Uninstall**.
 
 ### Plugin
 
-The VST3 plugin can be added in every case. It goes to `C:\Program Files\Common Files\VST3`, so it needs administrator permission once. On its own it does not touch any sound setting.
+The VST3 plugin can be added in every case. It needs administrator permission once. On its own it does not touch any sound setting.
+
+It goes to `C:\Program Files\Common Files\VST3`, where every DAW looks. **Plugin folder** on the setup page changes that; PlainEQ moves the plugin, updates it there and removes it when you uninstall.
+
+- **Ableton Live** finds it in another folder if you turn on *Use VST3 Plug-In Custom Folder* in its settings and choose that folder.
+- **FL Studio** only looks in the standard folder.
 
 ## Use
 

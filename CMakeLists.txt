@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PlainEQ VERSION 1.0.0 LANGUAGES CXX RC)
+project(PlainEQ VERSION 1.1.0 LANGUAGES CXX RC)
 
 if(NOT MSVC OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
   message(FATAL_ERROR "PlainEQ is built with MSVC for 64-bit Windows.")
@@ -35,7 +35,7 @@ add_library(ui STATIC src/ui/view.cpp src/ui/view.h src/ui/gfx.h)
 target_link_libraries(ui PUBLIC core d2d1 dwrite comctl32 user32 gdi32 advapi32)
 
 add_library(setup STATIC src/app/setup.cpp src/app/setup.h src/app/resource.h)
-target_link_libraries(setup PUBLIC core advapi32 ole32 shell32 user32 uuid)
+target_link_libraries(setup PUBLIC core advapi32 ole32 shell32 shlwapi user32 uuid)
 
 add_executable(setup_tests tests/setup_tests.cpp tests/check.h)
 target_link_libraries(setup_tests setup)
@@ -55,7 +55,7 @@ IDI_APP ICON \"${CMAKE_SOURCE_DIR}/src/app/app.ico\"
 IDR_EFFECT RCDATA \"$<TARGET_FILE:PlainEqApo>\"
 IDR_PLUGIN RCDATA \"$<TARGET_FILE:PlainEqVst3>\"
 IDR_PRESET RCDATA \"${CMAKE_SOURCE_DIR}/presets/Sennheiser HD490 Pro (Mixing Pads).txt\"
-VS_VERSION_INFO VERSIONINFO FILEVERSION 1,0,0,0 PRODUCTVERSION 1,0,0,0 FILEOS VOS_NT_WINDOWS32 FILETYPE VFT_APP
+VS_VERSION_INFO VERSIONINFO FILEVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0 PRODUCTVERSION ${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0 FILEOS VOS_NT_WINDOWS32 FILETYPE VFT_APP
 BEGIN BLOCK \"StringFileInfo\" BEGIN BLOCK \"040904b0\" BEGIN
 VALUE \"FileDescription\", \"PlainEQ\" VALUE \"ProductName\", \"PlainEQ\" VALUE \"FileVersion\", \"${PROJECT_VERSION}\" VALUE \"ProductVersion\", \"${PROJECT_VERSION}\" VALUE \"OriginalFilename\", \"PlainEQ.exe\"
 END END BLOCK \"VarFileInfo\" BEGIN VALUE \"Translation\", 0x409, 1200 END END

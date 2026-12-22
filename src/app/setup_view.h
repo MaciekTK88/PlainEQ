@@ -37,6 +37,9 @@ private:
     void paint(HDC dc = nullptr);
     void click(int id);
     void chooseFrom(bool spare, int id);
+    void chooseFolder();
+    bool pluginChanges() const;
+    POINT below(int id) const;  // on the screen, for a menu
     void apply();
     void poll();
     void finish(bool chosen);
@@ -57,6 +60,7 @@ private:
     const gfx::Palette* pal_ = nullptr;
     std::vector<Row> rows_;
     bool plugin_ = false, changed_ = false;
+    std::wstring folder_;  // for the plugin
     std::vector<std::pair<int, gfx::Rect>> areas_;
     int hover_ = -1, focus_ = -1;
     bool keyboard_ = false;

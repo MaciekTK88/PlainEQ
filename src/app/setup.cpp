@@ -6,6 +6,7 @@
 #include <objbase.h>
 #include <sddl.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 #include <winternl.h>
 #include <wrl/client.h>
@@ -345,11 +346,34 @@ bool writeFile(const std::wstring& path, const void* data, DWORD size) {
     return ok;
 }
 
+struct Resource {
+    explicit Resource(int id) {
+        HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
+        if (HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr) data = LockResource(g), size = SizeofResource(nullptr, r);
+    }
+    const void* data = nullptr;
+    DWORD size = 0;
+};
 bool extract(int id, const std::wstring& path) {
-    HRSRC r = FindResourceW(nullptr, MAKEINTRESOURCEW(id), RT_RCDATA);
-    HGLOBAL g = r ? LoadResource(nullptr, r) : nullptr;
-    return g && writeFile(path, LockResource(g), SizeofResource(nullptr, r));
+    const Resource r(id);
+    return r.data && writeFile(path, r.data, r.size);
 }
+
+// Two paths can lead to one file, for example through a folder link.
+bool sameFile(const std::wstring& a, const std::wstring& b) {
+    BY_HANDLE_FILE_INFORMATION info[2];
+    const std::wstring* paths[] = {&a, &b};
+    for (int i = 0; i < 2; ++i) {
+        HANDLE f = CreateFileW(paths[i]->c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (f == INVALID_HANDLE_VALUE) return false;
+        const BOOL ok = GetFileInformationByHandle(f, &info[i]);
+        CloseHandle(f);
+        if (!ok) return false;
+    }
+    return info[0].dwVolumeSerialNumber == info[1].dwVolumeSerialNumber && info[0].nFileIndexHigh == info[1].nFileIndexHigh && info[0].nFileIndexLow == info[1].nFileIndexLow;
+}
+
+std::wstring pluginIn(const std::wstring& folder) { return folder + (folder.ends_with(L'\\') ? L"" : L"\\") + L"PlainEQ.vst3"; }
 
 // Windows Audio, plus whatever depends on it.
 class AudioService {
@@ -538,8 +562,13 @@ bool validGuid(const std::wstring& s) {
 }  // namespace
 
 std::wstring programFolder() { return knownFolder(FOLDERID_ProgramFiles) + L"\\PlainEQ"; }
-std::wstring pluginPath() { return knownFolder(FOLDERID_ProgramFilesCommon) + L"\\VST3\\PlainEQ.vst3"; }
-bool pluginInstalled() { return GetFileAttributesW(pluginPath().c_str()) != INVALID_FILE_ATTRIBUTES; }
+std::wstring standardPluginFolder(const Roots& roots) { return roots.plugins.empty() ? knownFolder(FOLDERID_ProgramFilesCommon) + L"\\VST3" : roots.plugins; }
+std::wstring pluginFolder(const Roots& roots) {
+    Key state;
+    const auto chosen = state.open(roots.hive, roots.state, KEY_READ) ? items(state.read(L"PluginFolder")) : std::vector<std::wstring>{};
+    return chosen.empty() || chosen[0].empty() ? standardPluginFolder(roots) : chosen[0];
+}
+bool pluginInstalled(const Roots& roots) { return GetFileAttributesW(pluginIn(pluginFolder(roots)).c_str()) != INVALID_FILE_ATTRIBUTES; }
 bool programInstalled() { return GetFileAttributesW(programPath().c_str()) != INVALID_FILE_ATTRIBUTES; }
 bool needsUpdate() { return programInstalled() && !same(ownPath(), programPath()); }
 
@@ -565,13 +594,26 @@ void restoreProtection(const Roots& roots, bool always) {
     state.write(L"ProtectionChanged", {});
 }
 
+std::wstring placePlugin(const Roots& roots, const std::wstring& folder, const void* data, DWORD size) {
+    const std::wstring before = pluginIn(pluginFolder(roots)), now = pluginIn(folder);
+    const bool standard = folder.empty() || same(folder, standardPluginFolder(roots));
+    if (!folder.empty()) {
+        CreateDirectoryW(folder.c_str(), nullptr);
+        if (PathIsRelativeW(folder.c_str()) || !data || !writeFile(now, data, size)) return L"The VST3 plugin could not be written to " + folder + L".";
+    }
+    Key state;
+    if (standard ? state.open(roots.hive, roots.state, KEY_READ | KEY_SET_VALUE) : state.create(roots.hive, roots.state)) state.write(L"PluginFolder", standard ? Maybe{} : textValue(folder));
+    if (folder.empty() || !sameFile(before, now)) setAside(before);  // or a DAW would find two
+    return {};
+}
+
 void removeEffect() {
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kClassKey.c_str());
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kApoKey.c_str());
     setAside(effectPath());
 }
 
-int applyElevated(const std::vector<std::wstring>& wanted, bool plugin) {
+int applyElevated(const std::vector<std::wstring>& wanted, const std::wstring& pluginFolder) {
     if (std::wstring e = prepareDataFolder(); !e.empty()) return 2;
     report(L"");
     const Roots roots;
@@ -630,12 +672,8 @@ int applyElevated(const std::vector<std::wstring>& wanted, bool plugin) {
         audio.start();
     }
 
-    if (plugin) {
-        CreateDirectoryW((knownFolder(FOLDERID_ProgramFilesCommon) + L"\\VST3").c_str(), nullptr);
-        if (!extract(IDR_PLUGIN, pluginPath())) messages += L"The VST3 plugin could not be written.\n";
-    } else if (pluginInstalled()) {
-        setAside(pluginPath());
-    }
+    const Resource plugin(IDR_PLUGIN);
+    if (std::wstring e = placePlugin(roots, pluginFolder, plugin.data, plugin.size); !e.empty()) messages += e + L"\n";
     if (!createShortcut()) messages += L"The Start menu entry could not be created.\n";
     registerProgram();
     report(messages);
@@ -653,7 +691,7 @@ int removeElevated() {
         restoreProtection(roots, true);
         removeEffect();
     }
-    setAside(pluginPath());
+    placePlugin(roots, L"", nullptr, 0);
     DeleteFileW(shortcutPath().c_str());
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, kUninstallKey);
     if (problems.empty()) RegDeleteTreeW(HKEY_LOCAL_MACHINE, live::kProductKey);
@@ -684,6 +722,8 @@ int removeElevated() {
     }
     return problems.empty() ? 0 : 1;
 }
+
+std::wstring quoted(const std::wstring& path) { return L"\"" + path + (path.ends_with(L'\\') ? L"\\\"" : L"\""); }
 
 std::wstring lastResult() {
     HANDLE f = CreateFileW(resultPath().c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);

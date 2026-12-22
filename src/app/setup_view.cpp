@@ -1,14 +1,16 @@
 #include "setup_view.h"
 
 #include <shellapi.h>
+#include <shobjidl.h>
 #include <windowsx.h>
+#include <wrl/client.h>
 
 #include <algorithm>
 
 #include "setup.h"
 
 namespace {
-enum { kPlugin = 1000, kApply, kCancel, kRoute, kEngine, kListen, kSpare, kAutostart, kCable, kGetCable, kCablePanel };
+enum { kPlugin = 1000, kApply, kCancel, kRoute, kEngine, kListen, kSpare, kAutostart, kCable, kGetCable, kCablePanel, kFolder };
 }
 
 SetupView::~SetupView() {
@@ -30,6 +32,7 @@ bool SetupView::create(HWND parent, RECT r, float scale) {
     pal_ = &gfx::palette(gfx::systemUsesDark());
     load(false);
     plugin_ = setup::pluginInstalled();
+    folder_ = setup::pluginFolder();
     hwnd_ = CreateWindowExW(0, L"PlainEQ.Setup", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP, r.left, r.top, r.right - r.left, r.bottom - r.top, parent, nullptr, GetModuleHandleW(nullptr), this);
     if (hwnd_) SetFocus(hwnd_);
     return hwnd_ != nullptr;
@@ -213,7 +216,8 @@ void SetupView::paint(HDC dc) {
     const Device* const virtualCable = cable();
     const Device *listen = find(choice_.listen), *spare = find(choice_.spare);
     const bool possible = spare && !spare->cable, direct = choice_.route && !choice_.cable, setting = virtualCable && virtualCable->driverLoopback, waiting = choice_.route && choice_.cable && (!virtualCable || setting);
-    float y = tight ? 12.0f : 26.0f;
+    const float gap = tight ? 4.0f : 8.0f;
+    float y = tight ? 8.0f : 26.0f;
     c_.text(L"How should PlainEQ work?", gfx::box(x, y, width, 32), pal_->text, 22, gfx::Left, true);
     y += tight ? 36 : 46;
 
@@ -227,10 +231,10 @@ void SetupView::paint(HDC dc) {
     y += way(kRoute, x, y, width, L"Without installing anything", possible ? L"least invasive" : L"",
              possible ? L"No administrator rights, no driver, no security setting. The sound takes a detour through an output you do not use, which adds 10 to 25 ms. PlainEQ has to keep running."
                       : L"Needs a second output that you do not use, such as a digital socket or a monitor. This computer has none connected right now.",
-             direct, possible, brief) + 8;
+             direct, possible, brief) + gap;
     if (direct) outputs();
     y += way(kCable, x, y, width, L"Through VB-CABLE", setting ? L"one setting left" : virtualCable ? L"installed" : L"needs a driver",
-             L"The same detour, but through a virtual sound card, so that none of your outputs is used up. VB-CABLE is a separate program by VB-Audio with its own driver.", choice_.route && choice_.cable, true, brief) + 8;
+             L"The same detour, but through a virtual sound card, so that none of your outputs is used up. VB-CABLE is a separate program by VB-Audio with its own driver.", choice_.route && choice_.cable, true, brief) + gap;
     if (waiting) {
         const std::wstring steps = setting
             ? L"VB-CABLE is installed, but its own loopback delays the sound and rounds it. In its control panel, untick Options > Enable Loopback Streaming, then restart the computer."
@@ -242,9 +246,9 @@ void SetupView::paint(HDC dc) {
         outputs();
     }
     y += way(kEngine, x, y, width, L"Inside Windows' audio engine", L"no delay",
-             L"Nothing to keep running. Needs administrator rights and turns off Windows' protected audio mode, a security setting.", !choice_.route, true, brief) + 8;
+             L"Nothing to keep running. Needs administrator rights and turns off Windows' protected audio mode, a security setting.", !choice_.route, true, brief) + gap;
     if (!choice_.route) {
-        const int all = static_cast<int>(rows_.size()), room = std::max(1, static_cast<int>((h - y - (tight ? 200 : 215)) / 36)), most = all > room ? room - (room > 1) : all;
+        const int all = static_cast<int>(rows_.size()), room = std::max(1, static_cast<int>((h - y - (tight ? 200 : 215) - (plugin_ ? 36 : 0)) / 36)), most = all > room ? room - (room > 1) : all;
         for (int i = 0; i < most; ++i) {
             const Row& r = rows_[i];
             checkbox(i, gfx::box(inner - 14, y, width - 32, 33), r.device.name, r.device.isDefault ? L"in use now" : r.device.plugged ? L"" : L"nothing plugged in", r.checked);
@@ -255,7 +259,8 @@ void SetupView::paint(HDC dc) {
         y += 8;
     }
     checkbox(kPlugin, gfx::box(x, y, width, 38), L"VST3 plugin for FL Studio, Ableton Live and other DAWs", choice_.route ? L"needs administrator permission once" : L"for ASIO outputs", plugin_);
-    y += tight ? 46 : 52;
+    if (plugin_) picker(kFolder, gfx::box(inner, y + 40, width - 46, 34), L"Plugin folder", _wcsicmp(folder_.c_str(), setup::standardPluginFolder().c_str()) ? L"FL Studio does not look here" : L"every DAW looks here", folder_), y += 36;
+    y += tight ? 42 : 52;
 
     const std::wstring about = choice_.route
         ? L"While PlainEQ runs, Windows plays into " + std::wstring(choice_.cable ? L"VB-CABLE" : L"the unused output") + L", and 100 % on its volume control is as loud as you have it now. When PlainEQ ends, even by a crash, everything is "
@@ -278,7 +283,7 @@ void SetupView::paint(HDC dc) {
     if (busy()) {
         c_.text(L"Setting up and checking\u2026", gfx::box(x, y, width, 36), pal_->text2, 14, gfx::Right);
     } else {
-        const bool elevate = !choice_.route || update_ || plugin_ != setup::pluginInstalled() || !setup::attachedDevices({}).empty();
+        const bool elevate = !choice_.route || update_ || pluginChanges() || !setup::attachedDevices({}).empty();
         const float right = waiting ? x + width : button(kApply, x + width, y, choice_.route && !elevate ? L"Start" : first_ ? L"Install" : update_ ? L"Update" : L"Apply", true);
         if (!first_ || changed_) button(kCancel, right, y, changed_ ? L"Continue" : L"Cancel", false);
     }
@@ -293,9 +298,7 @@ void SetupView::chooseFrom(bool spare, int id) {
         guids.push_back(r.device.guid);
         AppendMenuW(menu, MF_STRING | (r.device.guid == (spare ? choice_.spare : choice_.listen) ? MF_CHECKED : 0), guids.size(), r.device.name.c_str());
     }
-    POINT p{};
-    for (auto& [i, r] : areas_) if (i == id) p = {static_cast<LONG>(r.left * scale_), static_cast<LONG>((r.bottom + 2) * scale_)};
-    ClientToScreen(hwnd_, &p);
+    const POINT p = below(id);
     const int r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, hwnd_, nullptr);
     DestroyMenu(menu);
     if (r <= 0) return;
@@ -303,6 +306,50 @@ void SetupView::chooseFrom(bool spare, int id) {
     std::wstring &chosen = spare ? choice_.spare : choice_.listen, &other = spare ? choice_.listen : choice_.spare;
     chosen = guids[r - 1];
     if (chosen == other) other = before;  // swap
+}
+
+POINT SetupView::below(int id) const {
+    POINT p{};
+    for (auto& [i, r] : areas_) if (i == id) p = {static_cast<LONG>(r.left * scale_), static_cast<LONG>((r.bottom + 2) * scale_)};
+    ClientToScreen(hwnd_, &p);
+    return p;
+}
+
+bool SetupView::pluginChanges() const { return plugin_ != setup::pluginInstalled() || (plugin_ && _wcsicmp(folder_.c_str(), setup::pluginFolder().c_str())); }
+
+void SetupView::chooseFolder() {
+    const std::wstring standard = setup::standardPluginFolder();
+    const bool other = _wcsicmp(folder_.c_str(), standard.c_str()) != 0;
+    auto label = [](std::wstring s) {
+        for (size_t i = 0; (i = s.find(L'&', i)) != s.npos; i += 2) s.insert(i, 1, L'&');
+        return s;
+    };
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING | (other ? 0 : MF_CHECKED), 1, label(standard).c_str());
+    if (other) AppendMenuW(menu, MF_STRING | MF_CHECKED, 2, label(folder_).c_str());
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, 3, L"Choose another folder\u2026");
+    const HWND self = hwnd_;  // this object can go while a dialog is open
+    const POINT p = below(kFolder);
+    const int r = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, 0, self, nullptr);
+    DestroyMenu(menu);
+    if (!IsWindow(self)) return;
+    if (r == 1) folder_ = standard;
+    if (r == 3) {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IFileOpenDialog> dialog;
+        ComPtr<IShellItem> item;
+        PWSTR path = nullptr;
+        if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog)))) return;
+        dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        dialog->SetTitle(L"Folder for the VST3 plugin");
+        if (SUCCEEDED(SHCreateItemFromParsingName(folder_.c_str(), nullptr, IID_PPV_ARGS(&item)))) dialog->SetFolder(item.Get());
+        const bool chosen = SUCCEEDED(dialog->Show(GetAncestor(self, GA_ROOT))) && SUCCEEDED(dialog->GetResult(item.ReleaseAndGetAddressOf())) && SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path));
+        if (!IsWindow(self)) return CoTaskMemFree(path);
+        if (chosen) folder_ = path;
+        CoTaskMemFree(path);
+    }
+    InvalidateRect(self, nullptr, FALSE);
 }
 
 void SetupView::click(int id) {
@@ -320,6 +367,7 @@ void SetupView::click(int id) {
         message_ = r == SE_ERR_FNF || r == SE_ERR_PNF ? L"The control panel was not found. It is VBCABLE_ControlPanel.exe in the folder you installed VB-CABLE from." : L"";
     } else if (id == kAutostart) choice_.autostart = !choice_.autostart;
     else if (id == kPlugin) plugin_ = !plugin_;
+    else if (id == kFolder) return chooseFolder();
     else if (id == kApply) {
         apply();  // may destroy this object
         return;
@@ -341,7 +389,7 @@ void SetupView::apply() {
     InvalidateRect(hwnd_, nullptr, FALSE);
     if (const Device* d = cable(); choice_.route && choice_.cable && (!d || d->driverLoopback)) return;  // Enter key while something is missing
     const auto attached = setup::attachedDevices({});
-    if (choice_.route && attached.empty() && plugin_ == setup::pluginInstalled() && !update_) return finish(true);
+    if (choice_.route && attached.empty() && !pluginChanges() && !update_) return finish(true);
     std::wstring list;
     if (!choice_.route) {
         for (auto& r : rows_) if (r.checked) list += (list.empty() ? L"" : L",") + r.device.guid;
@@ -353,7 +401,7 @@ void SetupView::apply() {
             return;
         }
     }
-    const std::wstring arguments = L"--apply \"" + list + L"\"" + (plugin_ ? L" --vst3" : L"");
+    const std::wstring arguments = L"--apply \"" + list + L"\"" + (plugin_ ? L" --vst3 " + setup::quoted(folder_) : L"");
     wchar_t exe[MAX_PATH * 2];
     GetModuleFileNameW(nullptr, exe, MAX_PATH * 2);
     SHELLEXECUTEINFOW x{sizeof x};

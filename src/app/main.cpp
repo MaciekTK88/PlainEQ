@@ -650,7 +650,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (const int i = option(L"--guard")) return route::guard(i + 1 < argc ? static_cast<DWORD>(_wtoi(argv[i + 1])) : 0);
     if (option(L"--repair")) return route::repair(), 0;
     if (option(L"--apply") || option(L"--remove")) SetEnvironmentVariableW(L"PLAINEQ_DATA", nullptr);  // not to be trusted with administrator rights
-    if (const int i = option(L"--apply")) return setup::applyElevated(i + 1 < argc ? setup::split(argv[i + 1], L',') : std::vector<std::wstring>{}, option(L"--vst3") != 0);
+    if (const int i = option(L"--apply")) {
+        const int plugin = option(L"--vst3");
+        return setup::applyElevated(i + 1 < argc ? setup::split(argv[i + 1], L',') : std::vector<std::wstring>{}, plugin && plugin + 1 < argc ? argv[plugin + 1] : L"");
+    }
     if (option(L"--remove")) return setup::removeElevated();
     if (option(L"--uninstall")) return App::uninstall(nullptr), 0;
     const int sandbox = option(L"--sandbox");  // try the window without touching the system

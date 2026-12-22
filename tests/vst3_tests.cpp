@@ -181,7 +181,7 @@ static void factory() {
     PClassInfo2 c2{};
     PClassInfoW cw{};
     CHECK(f3->getClassInfo2(0, &c2) == kResultOk && !strcmp(c2.subCategories, "Fx|EQ") && !memcmp(c2.cid, g_class.cid, 16), "class info 2");
-    CHECK(f3->getClassInfoUnicode(0, &cw) == kResultOk && !wcscmp(cw.name, L"PlainEQ") && !wcscmp(cw.version, L"1.0.0"), "class info unicode");
+    CHECK(f3->getClassInfoUnicode(0, &cw) == kResultOk && !wcscmp(cw.name, L"PlainEQ") && !wcscmp(cw.version, L"" PLAINEQ_VERSION), "class info unicode");
     void* nothing = &c2;
     CHECK(g_factory->createInstance(g_class.cid, reinterpret_cast<const char*>(&IPlugView::iid), &nothing) == kNoInterface && !nothing, "unknown interface must be refused");
     Instance i;

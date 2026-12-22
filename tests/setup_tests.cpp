@@ -1,7 +1,11 @@
 // Runs the install logic on a private copy (under HKEY_CURRENT_USER) of this computer's real
 // playback devices and checks that uninstalling restores every value exactly.
 #include <windows.h>
+#include <shellapi.h>
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -56,6 +60,60 @@ static DWORD num(const std::wstring& key, const wchar_t* name) {
     RegGetValueW(HKEY_CURRENT_USER, key.c_str(), name, RRF_RT_REG_DWORD, nullptr, &v, &size);
     return v;
 }
+static std::string text(const std::wstring& path) {
+    std::ifstream f(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+static int files(const std::wstring& folder) {
+    std::error_code e;
+    int n = 0;
+    for (auto& f : std::filesystem::directory_iterator(folder, e)) n += f.is_regular_file();
+    return n;
+}
+
+// The plugin: written, moved, replaced and removed, and never in two places.
+static void plugin(setup::Roots roots) {
+    namespace fs = std::filesystem;
+    const fs::path base = fs::temp_directory_path() / L"PlainEQ-SelfTest";
+    fs::remove_all(base);
+    const std::wstring a = roots.plugins = (base / L"standard").wstring(), b = (base / L"D\u0179wi\u0119k & VST 3").wstring(), c = (base / L"link").wstring(), name = L"\\PlainEQ.vst3";
+    fs::create_directories(base), fs::create_directory(b);
+    auto place = [&](const std::wstring& folder, const char* what) { return setup::placePlugin(roots, folder, what, static_cast<DWORD>(strlen(what))); };
+    CHECK(setup::pluginFolder(roots) == a && !setup::pluginInstalled(roots), "nothing yet, standard folder");
+    CHECK(place(a, "one").empty() && text(a + name) == "one" && setup::pluginInstalled(roots) && setup::pluginFolder(roots) == a, "standard folder is created");
+    CHECK(place(b, "two").empty() && text(b + name) == "two" && setup::pluginInstalled(roots) && setup::pluginFolder(roots) == b && files(a) == 0, "moved to another folder");
+    CHECK(place(b, "three").empty() && text(b + name) == "three" && files(b) == 1, "updated there");
+    {
+        std::ofstream(base / L"file") << "x";
+        CHECK(!place((base / L"file").wstring(), "four").empty() && !place(L"VST3", "four").empty() && place(L"", "").empty(), "places that cannot work, then removed");
+    }
+    CHECK(!setup::pluginInstalled(roots) && files(b) == 0 && setup::pluginFolder(roots) == a, "removed, and the folder forgotten");
+    CHECK(place(b, "five").empty() && !place((base / L"file").wstring(), "six").empty() && text(b + name) == "five" && setup::pluginFolder(roots) == b, "a failed move leaves the old one");
+    {
+        HMODULE used = nullptr;  // as in a DAW that is running
+        wchar_t system[MAX_PATH];
+        GetSystemDirectoryW(system, MAX_PATH);
+        CopyFileW((std::wstring(system) + L"\\version.dll").c_str(), (b + name).c_str(), FALSE);
+        used = LoadLibraryExW((b + name).c_str(), nullptr, 0);
+        CHECK(used && place(a, "seven").empty() && text(a + name) == "seven" && GetFileAttributesW((b + name).c_str()) == INVALID_FILE_ATTRIBUTES, "moved while in use");
+        if (used) FreeLibrary(used);
+    }
+    // A link to the standard folder is the same place: the plugin must not be deleted as "the other copy".
+    _wsystem((L"mklink /J \"" + c + L"\" \"" + a + L"\" >nul").c_str());
+    CHECK(GetFileAttributesW((c + name).c_str()) != INVALID_FILE_ATTRIBUTES, "link");
+    CHECK(place(c, "eight").empty() && text(a + name) == "eight" && text(c + name) == "eight", "through a link");
+    CHECK(place(a, "nine").empty() && text(a + name) == "nine" && setup::pluginFolder(roots) == a, "and back");
+    CHECK(place(L"", "").empty() && files(a) == 0, "removed");
+    for (const std::wstring& path : {std::wstring(L"D:\\"), b, a}) {
+        int n = 0;
+        PWSTR* argv = CommandLineToArgvW((L"x.exe --vst3 " + setup::quoted(path) + L" --more").c_str(), &n);
+        CHECK(n == 4 && path == argv[2], "command line");
+        LocalFree(argv);
+    }
+    RemoveDirectoryW(c.c_str());
+    fs::remove_all(base);
+}
+
 static bool isOurs(const std::wstring& s) { return _wcsicmp(s.c_str(), kPlainEqApoClsidText) == 0; }
 static bool real(const std::wstring& s) { return !s.empty() && s != L"{00000000-0000-0000-0000-000000000000}"; }
 
@@ -180,6 +238,7 @@ int main() {
     CHECK(setup::allowUnsignedEffects(roots), "allow");
     setup::restoreProtection(roots, true);
     CHECK(protection() == 1, "Equalizer APO is installed and needs it");
+    plugin(roots);
     printf("%zu devices, both positions; %d cases with manufacturer effects switched off, %d with effect lists\n", guids.size(), vendorOff, composite);
     RegCloseKey(source), RegCloseKey(target);
     RegDeleteTreeW(HKEY_CURRENT_USER, kBase.c_str());
